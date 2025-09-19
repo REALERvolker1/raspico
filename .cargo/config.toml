@@ -1,14 +1,7 @@
 [target.'cfg(all(target_arch = "arm", target_os = "none"))']
 runner = "picotool load --update --verify --execute --force -t elf "
 
-rustflags = [
-    "-Clink-arg=-Tlink.x",
-    # "-Cllvm-args=--inline-threshold=87",
-    "-Clink-arg=--nmagic",
-]
+rustflags = ["-Clink-arg=-Tlink.x", "-Clink-arg=--nmagic"]
 
 [build]
 target = "thumbv6m-none-eabi" # rp2040 uses a dual-core Cortex-M0+
-
-[env]
-DEFMT_LOG = ""

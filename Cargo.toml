@@ -19,7 +19,7 @@ rp2040-boot2 = { version = "*", optional = true }
 rp2040-hal = "*"
 
 [features]
-default = ["rp2040-boot2", "arrayvec_traits", "heapless_traits"]
+default = ["rp2040-boot2", "arrayvec_traits"]
 rp2040-boot2 = ["dep:rp2040-boot2"]
 arrayvec_traits = ["dep:arrayvec"]
 heapless_traits = ["dep:heapless"]
