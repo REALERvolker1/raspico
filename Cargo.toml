@@ -16,7 +16,7 @@ bytemuck = "*"
 # the Rust embedded community has decided to standardize on this specific version of heapless.
 heapless = { version = "*", default-features = false, optional = true }
 rp2040-boot2 = { version = "*", optional = true }
-rp2040-hal = "*"
+rp2040-hal = { version = "*", features = ["rom-func-cache"] }
 
 [features]
 default = ["rp2040-boot2", "arrayvec_traits"]
