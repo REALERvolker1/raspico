@@ -52,7 +52,7 @@ pub fn rp2040_memset<T: Pod>(mem: &mut T, set: u8) {
 /// We have exclusive access to this section of memory, and
 /// the data is sized and valid in any bit pattern
 pub fn rp2040_memset_slice<T: Pod>(mem: &mut [T], set: u8) {
-    if mem.len() == 0 {
+    if mem.is_empty() {
         return;
     }
 
@@ -83,31 +83,154 @@ pub fn rp2040_memcpy_slice<T: Copy>(source: &[T], dest: &mut [T]) -> Option<NonZ
 
 // Helper traits
 
-pub trait Rp2040MemsetItem: Pod {
+pub trait RpMemsetItem: Pod {
     /// See [`rp2040_memset`]
     fn rp_memset(&mut self, set: u8);
 }
-impl<T: Pod> Rp2040MemsetItem for T {
+impl<T: Pod> RpMemsetItem for T {
     fn rp_memset(&mut self, set: u8) {
         rp2040_memset(self, set);
     }
 }
-pub trait Rp2040MemsetSlice<T: Pod> {
+pub trait RpMemsetSlice {
     /// See [`rp2040_memset_slice`]
     fn rp_memset_slice(&mut self, set: u8);
 }
-impl<T: Pod> Rp2040MemsetSlice<T> for [T] {
+impl<T: Pod> RpMemsetSlice for [T] {
     fn rp_memset_slice(&mut self, set: u8) {
         rp2040_memset_slice(self, set);
     }
 }
 
-pub trait Rp2040MemcpySlice<T: Copy> {
+pub trait RpMemcpySlice {
+    type Item: Copy;
     /// See [`rp2040_memcpy_slice`]
-    fn rp_memcpy_slice(&mut self, source: &[T]) -> Option<NonZeroUsize>;
+    fn rp_memcpy_slice(&mut self, source: &[Self::Item]) -> Option<NonZeroUsize>;
 }
-impl<T: Copy> Rp2040MemcpySlice<T> for [T] {
-    fn rp_memcpy_slice(&mut self, source: &[T]) -> Option<NonZeroUsize> {
+impl<T: Copy> RpMemcpySlice for [T] {
+    type Item = T;
+    fn rp_memcpy_slice(&mut self, source: &[Self::Item]) -> Option<NonZeroUsize> {
         rp2040_memcpy_slice(source, self)
+    }
+}
+
+/// Copy a slice into a vector, optionally extending it.
+/// # Safety
+/// This is only safe to call with "vectorlike" types,
+/// with a length you can change, and a capacity you cannot overflow.
+/// You must also uphold the invariant
+/// `destination_length <= destination_capacity`.
+///
+/// The parameter `set_length` MUST only return `true` If And Only If it was
+/// able to set the length of the vector to what was requested.
+/// # Returns
+/// `None` if nothing would have been copied,
+/// or if the copy would start out of bounds of the destination.
+pub unsafe fn rp2040_vector_memcpy<T: Copy>(
+    destination_base_ptr: *mut T,
+    destination_length: usize,
+    destination_capacity: NonZeroUsize,
+    source: &[T],
+    start_at: usize,
+    mut request_new_length: impl FnMut(usize) -> bool,
+) -> Option<NonZeroUsize> {
+    debug_assert!(
+        destination_length <= destination_capacity.get(),
+        "Length check failed! (Is this data structure really like a vector?)"
+    );
+
+    if start_at > destination_length {
+        return None;
+    }
+
+    let offset_capacity = destination_capacity.get() - start_at;
+
+    let num_elements_to_copy = offset_capacity.min(source.len());
+    // This conveniently does our is_empty check too!
+    let return_count = NonZeroUsize::new(num_elements_to_copy)?;
+
+    let new_len = destination_length + num_elements_to_copy;
+    debug_assert!(new_len <= destination_capacity.get());
+
+    if new_len > destination_length {
+        if request_new_length(new_len) == false {
+            return None;
+        }
+    }
+
+    let num_bytes_to_copy = (num_elements_to_copy * size_of::<T>()) as u32;
+
+    unsafe {
+        let destination_ptr = destination_base_ptr.add(start_at);
+
+        specialized_memcpy(destination_ptr, source.as_ptr(), num_bytes_to_copy);
+    }
+
+    Some(return_count)
+}
+
+/// An extension of [`RpMemcpySlice`] that provides helpful extension methods for vector-like
+/// types, such as `ArrayVec` and the vector type from the `heapless` crate.
+pub trait RpVecMemcpy {
+    type Item: Copy;
+    /// Copy from the given slice, extending this vector if necessary.
+    /// See [`rp2040_memcpy_slice`] for more details.
+    fn rp_extend_memcpy_slice(&mut self, source: &[Self::Item]) -> Option<NonZeroUsize>;
+    /// Append a slice to the end of this vector using [`rp2040_memcpy_slice`].
+    fn rp_memcpy_append(&mut self, source: &[Self::Item]) -> Option<NonZeroUsize>;
+}
+
+#[cfg(feature = "arrayvec_traits")]
+pub mod arrayvec_impl {
+    use {super::*, ::arrayvec::ArrayVec};
+    unsafe fn arrayvec_request_length<T, const N: usize>(
+        vector: &mut ArrayVec<T, N>,
+        new_len: usize,
+    ) -> bool {
+        if new_len > N {
+            return false;
+        }
+        unsafe {
+            vector.set_len(new_len);
+        };
+        true
+    }
+
+    impl<T: Copy, const N: usize> RpVecMemcpy for ArrayVec<T, N> {
+        type Item = T;
+        fn rp_extend_memcpy_slice(&mut self, source: &[Self::Item]) -> Option<NonZeroUsize> {
+            let Some(capacity) = NonZeroUsize::new(N) else {
+                return None;
+            };
+
+            let ms_res = unsafe {
+                rp2040_vector_memcpy(self.as_mut_ptr(), self.len(), capacity, source, 0, |l| {
+                    arrayvec_request_length(self, l)
+                })
+            };
+
+            if ms_res.is_none() {
+                // we tried to do a full memcpy, we didn't need to copy anything, and
+                // this is the safest way to clear it.
+                self.clear();
+            }
+
+            ms_res
+        }
+        fn rp_memcpy_append(&mut self, source: &[Self::Item]) -> Option<NonZeroUsize> {
+            let Some(capacity) = NonZeroUsize::new(N) else {
+                return None;
+            };
+            unsafe {
+                rp2040_vector_memcpy(
+                    self.as_mut_ptr(),
+                    self.len(),
+                    capacity,
+                    source,
+                    self.len(),
+                    |l| arrayvec_request_length(self, l),
+                )
+            }
+        }
     }
 }

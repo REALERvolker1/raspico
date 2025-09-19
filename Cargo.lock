@@ -320,6 +320,7 @@ version = "0.1.0"
 dependencies = [
  "arrayvec",
  "bytemuck",
+ "heapless",
  "rp2040-boot2",
  "rp2040-hal",
 ]
