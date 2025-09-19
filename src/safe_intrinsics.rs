@@ -174,40 +174,35 @@ pub unsafe fn rp2040_vector_memcpy<T: Copy>(
 pub trait RpVecMemcpy {
     type Item: Copy;
     /// Copy from the given slice, extending this vector if necessary.
-    /// See [`rp2040_memcpy_slice`] for more details.
+    /// See [`rp2040_vector_memcpy`] for more details.
     fn rp_extend_memcpy_slice(&mut self, source: &[Self::Item]) -> Option<NonZeroUsize>;
-    /// Append a slice to the end of this vector using [`rp2040_memcpy_slice`].
+    /// Append a slice to the end of this vector using [`rp2040_vector_memcpy`].
     fn rp_memcpy_append(&mut self, source: &[Self::Item]) -> Option<NonZeroUsize>;
 }
 
-#[cfg(feature = "arrayvec_traits")]
-pub mod arrayvec_impl {
-    use {super::*, ::arrayvec::ArrayVec};
-    unsafe fn arrayvec_request_length<T, const N: usize>(
-        vector: &mut ArrayVec<T, N>,
-        new_len: usize,
-    ) -> bool {
-        if new_len > N {
-            return false;
-        }
+#[cfg(any(feature = "arrayvec_traits", feature = "heapless_traits"))]
+macro_rules! vector_impls {
+    (%vector_memcpy $dest:expr, $source:expr, $start:expr) => {
         unsafe {
-            vector.set_len(new_len);
-        };
-        true
-    }
-
-    impl<T: Copy, const N: usize> RpVecMemcpy for ArrayVec<T, N> {
-        type Item = T;
+            rp2040_vector_memcpy(
+                $dest.as_mut_ptr(),
+                $dest.len(),
+                NonZeroUsize::new($dest.capacity())?,
+                $source,
+                $start,
+                |requested_len| {
+                    if requested_len > $dest.capacity() {
+                        return false;
+                    }
+                    $dest.set_len(requested_len);
+                    true
+                },
+            )
+        }
+    };
+    (%extend_memcpy) => {
         fn rp_extend_memcpy_slice(&mut self, source: &[Self::Item]) -> Option<NonZeroUsize> {
-            let Some(capacity) = NonZeroUsize::new(N) else {
-                return None;
-            };
-
-            let ms_res = unsafe {
-                rp2040_vector_memcpy(self.as_mut_ptr(), self.len(), capacity, source, 0, |l| {
-                    arrayvec_request_length(self, l)
-                })
-            };
+            let ms_res = vector_impls!(%vector_memcpy self, source, 0);
 
             if ms_res.is_none() {
                 // we tried to do a full memcpy, we didn't need to copy anything, and
@@ -217,20 +212,24 @@ pub mod arrayvec_impl {
 
             ms_res
         }
+    };
+    (%append_memcpy) => {
         fn rp_memcpy_append(&mut self, source: &[Self::Item]) -> Option<NonZeroUsize> {
-            let Some(capacity) = NonZeroUsize::new(N) else {
-                return None;
-            };
-            unsafe {
-                rp2040_vector_memcpy(
-                    self.as_mut_ptr(),
-                    self.len(),
-                    capacity,
-                    source,
-                    self.len(),
-                    |l| arrayvec_request_length(self, l),
-                )
-            }
+            vector_impls!(%vector_memcpy self, source, self.len())
         }
-    }
+    };
+}
+
+#[cfg(feature = "arrayvec_traits")]
+impl<T: Copy, const N: usize> RpVecMemcpy for ::arrayvec::ArrayVec<T, N> {
+    type Item = T;
+    vector_impls!(%extend_memcpy);
+    vector_impls!(%append_memcpy);
+}
+
+#[cfg(feature = "heapless_traits")]
+impl<T: Copy, const N: usize> RpVecMemcpy for ::heapless::Vec<T, N> {
+    type Item = T;
+    vector_impls!(%extend_memcpy);
+    vector_impls!(%append_memcpy);
 }

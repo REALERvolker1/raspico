@@ -10,16 +10,16 @@ panic = 'abort'
 panic = 'abort'
 
 [dependencies]
-arrayvec = { version = ">=0.7.6", default-features = false, optional = true }
-bytemuck = ">=1.23.2"
+arrayvec = { version = "*", default-features = false, optional = true }
+bytemuck = "*"
 # This is an ancient version because for some backwards-ass reason,
 # the Rust embedded community has decided to standardize on this specific version of heapless.
-heapless = { version = "0.8.0", default-features = false, optional = true }
-rp2040-boot2 = { version = ">=0.3.0", optional = true }
-rp2040-hal = ">=0.11.0"
+heapless = { version = "*", default-features = false, optional = true }
+rp2040-boot2 = { version = "*", optional = true }
+rp2040-hal = "*"
 
 [features]
-default = ["rp2040-boot2", "arrayvec_traits"]
+default = ["rp2040-boot2", "arrayvec_traits", "heapless_traits"]
 rp2040-boot2 = ["dep:rp2040-boot2"]
 arrayvec_traits = ["dep:arrayvec"]
 heapless_traits = ["dep:heapless"]
